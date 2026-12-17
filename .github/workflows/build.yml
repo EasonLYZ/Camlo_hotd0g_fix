@@ -1,0 +1,34 @@
+name: build-camlo-hotd0g
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack bundle (网页上传 zip 时走这里；上传解压后的源码树时自动跳过)
+        run: |
+          if [ -f camlo_ci_bundle.zip ]; then unzip -oq camlo_ci_bundle.zip -d bundle; fi
+          if [ -d bundle/ci ]; then echo "PATCH_ROOT=bundle" >> "$GITHUB_ENV"; else echo "PATCH_ROOT=." >> "$GITHUB_ENV"; fi
+
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: Build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash "$PATCH_ROOT/ci/build.sh"
+
+      - name: Upload IPA artifact 
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Camlo_hotd0g-ipa
+          path: Camlo_hotd0g.ipa
+          if-no-files-found: warn
