@@ -1,0 +1,76 @@
+name: build-camlo-hotd0g
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: write
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # macos runner 的系统卷只有十几 GB，Xcode 26 自身就占掉大头。
+      # 空间不足时 xcodebuild 会 SIGBUS（Bus error: 10），tee 写日志同时报
+      # "Input/output error"，看起来像卡住，其实是磁盘写满。
+      - name: Free disk space
+        run: |
+          echo "===== 清理前 ====="
+          df -h / /System/Volumes/Data | sed -n 1,4p
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches || true
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Devices || true
+          sudo rm -rf ~/Library/Developer/Xcode/DerivedData || true
+          sudo rm -rf ~/Library/Developer/Xcode/iOS\ DeviceSupport || true
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes || true
+          sudo rm -rf ~/Library/Caches/Homebrew || true
+          sudo rm -rf /usr/local/Homebrew/Library/Taps || true
+          sudo rm -rf ~/.gradle ~/.cocoapods || true
+          echo "===== 清理后 ====="
+          df -h / /System/Volumes/Data | sed -n 1,4p
+
+      - name: Unpack bundle (网页上传 zip 时走这里；上传解压后的源码树时自动跳过)
+        run: |
+          if [ -f camlo_ci_bundle.zip ]; then unzip -oq camlo_ci_bundle.zip -d bundle; fi
+          if [ -d bundle/ci ]; then echo "PATCH_ROOT=bundle" >> "$GITHUB_ENV"; else echo "PATCH_ROOT=." >> "$GITHUB_ENV"; fi
+          echo "== 包内版本 =="
+          grep -m1 "MARKETING_VERSION = " bundle/ci/apply.sh 2>/dev/null || echo "(未找到 apply.sh，可能直传源码树)"
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          df -h / | tail -1
+
+      - name: Build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CAML_NO_PANEL: "0"
+          WORKDIR: ${{ github.workspace }}/work
+        run: bash "$PATCH_ROOT/ci/build.sh"
+
+      - name: Show build errors (always)
+        if: always()
+        run: |
+          echo "===== 剩余磁盘 ====="
+          df -h / | tail -1
+          echo "===== build-failure.txt ====="
+          cat build-failure.txt 2>/dev/null || echo "(不存在)"
+          echo "===== build.log 尾部 80 行 ====="
+          tail -n 80 build.log 2>/dev/null || echo "(不存在)"
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Camlo_hotd0g-build
+          path: |
+            Camlo_hotd0g.ipa
+            build-failure.txt
+            build.log
+            work/ipabuild.log
+          if-no-files-found: warn
